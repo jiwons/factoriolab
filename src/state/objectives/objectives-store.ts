@@ -733,7 +733,15 @@ export class ObjectivesStore extends RecordStore<ObjectiveState> {
     value: ObjectiveState[K],
     def?: ObjectiveState[K],
   ): void {
-    if (step.recipeObjectiveId) {
+    // The plasma bonus is shared by all generators using this reactor recipe.
+    const machineId = step.recipeSettings?.machineId;
+    const sharedBonus =
+      field === 'overclock' &&
+      machineId &&
+      this.adjustment.isFusionReactor(
+        this.settingsStore.dataset().machineRecord[machineId],
+      );
+    if (step.recipeObjectiveId && !sharedBonus) {
       this.updateRecordField(step.recipeObjectiveId, field, value, def);
       if (field === 'machineId')
         this.removeRecordFields(

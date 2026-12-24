@@ -1,6 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 
+import spaceAge from '/public/data/2x1/data.json';
+import spaceAgeHash from '/public/data/2x1/hash.json';
+import { datasets } from '~/data/datasets';
 import { HEAT_ID, POWER_ID } from '~/data/schema/item';
+import { ModData } from '~/data/schema/mod-data';
 import { AdjustedRecipe, Recipe, RecipeFlag } from '~/data/schema/recipe';
 import { rational } from '~/rational/rational';
 import { ItemId } from '~/tests/item-id';
@@ -955,6 +959,77 @@ describe('Adjustment', () => {
         data,
       );
       expect(result.out[HEAT_ID]).toBeDefined();
+    });
+
+    it('should reduce plasma flow at fixed fusion generator power', () => {
+      const data = settingsStore['computeDataset'](
+        datasets.mods.find((m) => m.id === '2x1'),
+        spaceAge as unknown as ModData,
+        spaceAgeHash,
+        undefined,
+        'factorio',
+      );
+      expect(
+        data.machineRecord['fusion-generator'].neighborBonus,
+      ).toBeUndefined();
+      expect(data.machineRecord['fusion-reactor'].neighborBonus).toEqual(
+        rational(100n),
+      );
+      const reactorId = 'fusion-reactor-reactor';
+      const generatorId = 'fusion-generator-generator';
+      const settings = spread(settingsStore.settings(), {
+        availableRecipeIds: new Set([generatorId, reactorId]),
+      });
+
+      for (const percent of [100n, 200n, 350n, 600n]) {
+        const recipes = {
+          [reactorId]: {
+            machineId: 'fusion-reactor',
+            fuelId: 'fusion-power-cell',
+            overclock: rational(percent),
+          },
+          [generatorId]: { machineId: 'fusion-generator' },
+        };
+        const adjusted = service.adjustDataset(
+          recipes,
+          itemsStore.settings(),
+          settings,
+          data,
+        );
+        const reactor = adjusted.adjustedRecipe[reactorId];
+        expect(reactor.time).toEqual(rational.one);
+        expect(reactor.in['fusion-power-cell']).toEqual(rational(1n, 400n));
+        expect(reactor.in['fluoroketone-cold']).toEqual(rational(4n));
+        expect(reactor.out['fusion-plasma']).toEqual(rational(4n));
+        const generator = adjusted.adjustedRecipe[generatorId];
+        expect(generator.time).toEqual(rational(percent, 100n));
+        expect(generator.in['fusion-plasma']).toEqual(rational(2n));
+        expect(generator.out['fluoroketone-hot']).toEqual(rational(2n));
+        expect(generator.out[POWER_ID]?.div(generator.time)).toEqual(
+          rational(50000n),
+        );
+        for (const targetId of [reactorId, generatorId]) {
+          const objective = service.adjustObjective(
+            {
+              id: '1',
+              targetId,
+              value: rational.one,
+              unit: ObjectiveUnit.Machines,
+              type: ObjectiveType.Output,
+            },
+            itemsStore.settings(),
+            recipes,
+            {},
+            settings,
+            adjusted,
+          );
+          expect(objective.recipe?.time).toEqual(
+            adjusted.adjustedRecipe[targetId].time,
+          );
+          if (targetId === reactorId)
+            expect(objective.overclock).toEqual(rational(percent));
+        }
+      }
     });
 
     it('should account for machine neighborBonus', () => {

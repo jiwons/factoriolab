@@ -743,6 +743,29 @@ describe('ObjectivesStore', () => {
   });
 
   describe('updateRecipeField', () => {
+    it('should share the fusion bonus set on a reactor objective', () => {
+      spyOn(service['adjustment'], 'isFusionReactor').and.returnValue(true);
+      const update = spyOn(service['recipesStore'], 'updateRecordField');
+      const step = {
+        id: '1',
+        recipeId: 'fusion-reactor-reactor',
+        recipeObjectiveId: '1',
+        recipeSettings: { machineId: 'fusion-reactor' },
+      };
+      service.updateRecipeField(
+        step,
+        'overclock',
+        rational(200n),
+        rational(100n),
+      );
+      expect(update).toHaveBeenCalledWith(
+        step.recipeId,
+        'overclock',
+        rational(200n),
+        rational(100n),
+      );
+    });
+
     it('should update the recipe field for a recipe objective', () => {
       spyOn(service, 'updateRecordField');
       spyOn(service, 'removeRecordFields');

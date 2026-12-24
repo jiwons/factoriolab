@@ -49,12 +49,17 @@ export class Adjustment {
   private readonly pollutionFactor = rational(60n);
   private readonly minFactorioRecipeTime = rational(1n, 60n);
 
+  isFusionReactor(machine: Machine | undefined): boolean {
+    return !!machine?.neighborBonus && !!machine.fuelTypes?.has('fusion');
+  }
+
   adjustRecipe(
     recipeId: string,
     recipeState: RecipeState,
     itemsState: Record<string, ItemState>,
     settings: Settings,
     data: Dataset,
+    recipes?: Record<string, RecipeSettings>,
   ): AdjustedRecipe {
     const effectPrecision = data.flags.has('lowEffectPrecision')
       ? lowEffectPrecision
@@ -282,9 +287,30 @@ export class Adjustment {
 
       // Overclock effects
       let oc: Rational | undefined;
-      if (recipeState.overclock && !recipeState.overclock.eq(rational(100n))) {
+      if (
+        recipeState.overclock &&
+        !recipeState.overclock.eq(rational(100n)) &&
+        !this.isFusionReactor(machine)
+      ) {
         oc = recipeState.overclock.div(rational(100n));
         eff.speed = eff.speed.mul(oc);
+      }
+
+      // Hotter plasma lasts longer at fixed generator power. Match the
+      // reactor by its output fluid, independently of generator quality.
+      if (recipes && machine.usage?.lt(rational.zero)) {
+        const reactorId = data.recipeIds.find((id) => {
+          const producer = recipes[id]?.machineId;
+          return (
+            producer &&
+            this.isFusionReactor(data.machineRecord[producer]) &&
+            Object.keys(data.recipeRecord[id].out).some(
+              (fluid) => recipe.in[fluid],
+            )
+          );
+        });
+        const bonus = reactorId && recipes[reactorId].overclock;
+        if (bonus) recipe.time = recipe.time.mul(bonus.div(rational(100n)));
       }
 
       if (
@@ -669,7 +695,7 @@ export class Adjustment {
     const availableRecipeIds = Array.from(settings.availableRecipeIds);
     return this.adjustSiloRecipes(
       availableRecipeIds.reduce((e: Record<string, AdjustedRecipe>, i) => {
-        e[i] = this.adjustRecipe(i, recipes[i], items, settings, data);
+        e[i] = this.adjustRecipe(i, recipes[i], items, settings, data, recipes);
         return e;
       }, {}),
       recipes,
@@ -919,6 +945,11 @@ export class Adjustment {
     // Apply productivity bonus, this cannot be adjusted on individual objectives
     result.productivity = recipes[result.targetId].productivity;
     this.computeRecipeSettings(result, recipe, machines, settings, data);
+    if (
+      result.machineId &&
+      this.isFusionReactor(data.machineRecord[result.machineId])
+    )
+      result.overclock = recipes[result.targetId].overclock;
 
     result.recipe = this.adjustRecipe(
       result.targetId,
@@ -926,6 +957,7 @@ export class Adjustment {
       items,
       settings,
       data,
+      recipes,
     );
     this.adjustLaunchRecipeObjective(result.recipe, recipes, data);
     finalizeRecipe(result.recipe);
