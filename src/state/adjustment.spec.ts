@@ -1026,8 +1026,7 @@ describe('Adjustment', () => {
           expect(objective.recipe?.time).toEqual(
             adjusted.adjustedRecipe[targetId].time,
           );
-          if (targetId === reactorId)
-            expect(objective.overclock).toEqual(rational(percent));
+          expect(objective.overclock).toBeUndefined();
         }
       }
     });

@@ -1,5 +1,10 @@
 import { TestBed } from '@angular/core/testing';
+import { loadModule } from 'glpk-ts';
 
+import spaceAge from '/public/data/2x1/data.json';
+import spaceAgeHash from '/public/data/2x1/hash.json';
+import { datasets } from '~/data/datasets';
+import { ModData } from '~/data/schema/mod-data';
 import { rational } from '~/rational/rational';
 import { Step } from '~/solver/step';
 import { ItemId } from '~/tests/item-id';
@@ -743,27 +748,81 @@ describe('ObjectivesStore', () => {
   });
 
   describe('updateRecipeField', () => {
-    it('should share the fusion bonus set on a reactor objective', () => {
-      spyOn(service['adjustment'], 'isFusionReactor').and.returnValue(true);
-      const update = spyOn(service['recipesStore'], 'updateRecordField');
-      const step = {
-        id: '1',
-        recipeId: 'fusion-reactor-reactor',
-        recipeObjectiveId: '1',
-        recipeSettings: { machineId: 'fusion-reactor' },
+    it('should preserve reactor bonuses and weight generator time by plasma flow', async () => {
+      await loadModule('glpk.all.wasm');
+      const store = service['settingsStore'];
+      const data = store['computeDataset'](
+        datasets.mods.find((m) => m.id === '2x1'),
+        spaceAge as unknown as ModData,
+        spaceAgeHash,
+        undefined,
+        'factorio',
+      );
+      const reactor = 'fusion-reactor-reactor';
+      const generator = 'fusion-generator-generator';
+      const settings = {
+        ...store.settings(),
+        availableRecipeIds: new Set([reactor, generator]),
+        excludedItemIds: new Set(['fusion-power-cell', 'fluoroketone-cold']),
       };
+      spyOn(store, 'dataset').and.returnValue(data);
+      spyOn(store, 'settings').and.returnValue(settings);
+      spyOn(service['recipesStore'], 'settings').and.returnValue({
+        [reactor]: {
+          machineId: 'fusion-reactor',
+          defaultMachineId: 'fusion-reactor',
+          fuelId: 'fusion-power-cell',
+        },
+        [generator]: { machineId: 'fusion-generator' },
+      });
+      spyOn(service['machinesStore'], 'settings').and.returnValue({
+        'fusion-reactor': {
+          overclock: rational(100n),
+          fuelId: 'fusion-power-cell',
+        },
+      });
+      const base = { unit: ObjectiveUnit.Machines, type: ObjectiveType.Output };
+      service.set({
+        '1': { ...base, id: '1', targetId: reactor, value: rational.one },
+        '2': { ...base, id: '2', targetId: reactor, value: rational(2n) },
+        '3': { ...base, id: '3', targetId: generator, value: rational(2n) },
+        '4': { ...base, id: '4', targetId: generator, value: rational(8n) },
+      });
+      const step = { id: '2', recipeId: reactor, recipeObjectiveId: '2' };
       service.updateRecipeField(
         step,
         'overclock',
         rational(200n),
         rational(100n),
       );
-      expect(update).toHaveBeenCalledWith(
-        step.recipeId,
+      const [a, b, c, d] = service.objectives();
+      expect(a.overclock).toEqual(rational(100n));
+      expect(b.overclock).toEqual(rational(200n));
+      expect(c.recipe?.time).toEqual(rational(5n, 3n));
+      expect(d.recipe?.time).toEqual(c.recipe?.time);
+      const result = service.matrixResult();
+      expect(result.resultType).toBe('solved');
+      expect(
+        result.steps.find((s) => s.itemId === 'fusion-plasma')?.items,
+      ).toEqual(rational(12n));
+      expect(result.steps.find((s) => s.itemId === 'power')?.items).toEqual(
+        rational(500000n),
+      );
+      expect(
+        service['generationData']().adjustedRecipe[generator].time,
+      ).toEqual(rational(5n, 3n));
+      expect(
+        service['recipesStore'].settings()[reactor].overclock,
+      ).toBeUndefined();
+      service.updateRecipeField(step, 'machineId', 'fusion-reactor(5)');
+      expect(service.objectives()[2].recipe?.time).toEqual(rational(11n, 6n));
+      service.updateRecipeField(
+        step,
         'overclock',
-        rational(200n),
+        rational(100n),
         rational(100n),
       );
+      expect(service.objectives()[2].recipe?.time).toEqual(rational.one);
     });
 
     it('should update the recipe field for a recipe objective', () => {

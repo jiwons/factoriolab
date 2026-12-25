@@ -945,11 +945,6 @@ export class Adjustment {
     // Apply productivity bonus, this cannot be adjusted on individual objectives
     result.productivity = recipes[result.targetId].productivity;
     this.computeRecipeSettings(result, recipe, machines, settings, data);
-    if (
-      result.machineId &&
-      this.isFusionReactor(data.machineRecord[result.machineId])
-    )
-      result.overclock = recipes[result.targetId].overclock;
 
     result.recipe = this.adjustRecipe(
       result.targetId,

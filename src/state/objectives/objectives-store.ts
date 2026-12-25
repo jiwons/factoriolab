@@ -63,13 +63,67 @@ export class ObjectivesStore extends RecordStore<ObjectiveState> {
       );
   });
 
+  // Keep each machine objective's settings intact. Only generators need
+  // the mixed plasma temperature from fixed reactor outputs.
+  private readonly generationSettings = computed(() => {
+    const recipes = this.recipesStore.settings();
+    const data = this.settingsStore.dataset();
+    const totals = new Map<string, { flow: Rational; weighted: Rational }>();
+    for (const obj of this.baseObjectives()) {
+      if (
+        obj.unit !== ObjectiveUnit.Machines ||
+        obj.type !== ObjectiveType.Output ||
+        !obj.value.gt(rational.zero)
+      )
+        continue;
+      const id = obj.targetId;
+      const machineId = obj.machineId ?? recipes[id]?.defaultMachineId;
+      if (!machineId) continue;
+      const machine = data.machineRecord[machineId];
+      if (!this.adjustment.isFusionReactor(machine)) continue;
+      const bonus =
+        obj.overclock ??
+        this.machinesStore.settings()[machineId]?.overclock ??
+        rational(100n);
+      // For a given reactor recipe the plasma per cycle is constant.
+      const flow = obj.value.mul(machine.speed ?? rational.one);
+      const total = totals.get(id) ?? {
+        flow: rational.zero,
+        weighted: rational.zero,
+      };
+      totals.set(id, {
+        flow: total.flow.add(flow),
+        weighted: total.weighted.add(flow.mul(bonus)),
+      });
+    }
+    if (!totals.size) return recipes;
+    const result = { ...recipes };
+    for (const [id, total] of totals)
+      result[id] = spread(recipes[id], {
+        overclock: total.weighted.div(total.flow),
+      });
+    return result;
+  });
+
+  private readonly generationData = computed(() => {
+    const recipes = this.generationSettings();
+    if (recipes === this.recipesStore.settings())
+      return this.recipesStore.adjustedDataset();
+    return this.adjustment.adjustDataset(
+      recipes,
+      this.itemsStore.settings(),
+      this.settingsStore.settings(),
+      this.settingsStore.dataset(),
+    );
+  });
+
   readonly objectives = computed(() => {
     const objectives = this.baseObjectives();
     const itemsState = this.itemsStore.settings();
-    const recipesState = this.recipesStore.settings();
+    const recipesState = this.generationSettings();
     const machinesState = this.machinesStore.settings();
     const settings = this.settingsStore.settings();
-    const data = this.recipesStore.adjustedDataset();
+    const data = this.generationData();
 
     return objectives.map((o) =>
       this.adjustment.adjustObjective(
@@ -92,7 +146,7 @@ export class ObjectivesStore extends RecordStore<ObjectiveState> {
   readonly matrixResult = computed(() => {
     const objectives = this.normalizedObjectives();
     const settings = this.settingsStore.settings();
-    const data = this.recipesStore.adjustedDataset();
+    const data = this.generationData();
     const paused = this.preferencesStore.paused();
     const glpkAlgorithm = this.preferencesStore.glpkAlgorithm();
 
@@ -733,15 +787,7 @@ export class ObjectivesStore extends RecordStore<ObjectiveState> {
     value: ObjectiveState[K],
     def?: ObjectiveState[K],
   ): void {
-    // The plasma bonus is shared by all generators using this reactor recipe.
-    const machineId = step.recipeSettings?.machineId;
-    const sharedBonus =
-      field === 'overclock' &&
-      machineId &&
-      this.adjustment.isFusionReactor(
-        this.settingsStore.dataset().machineRecord[machineId],
-      );
-    if (step.recipeObjectiveId && !sharedBonus) {
+    if (step.recipeObjectiveId) {
       this.updateRecordField(step.recipeObjectiveId, field, value, def);
       if (field === 'machineId')
         this.removeRecordFields(
